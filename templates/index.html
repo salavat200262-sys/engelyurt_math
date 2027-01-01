@@ -320,7 +320,7 @@
                                     <th class="py-3 px-3">Класс</th>
                                     <th class="py-3 px-3">Номер телефона</th>
                                     <th class="py-3 px-3">Логин</th>
-                                    <th class="py-3 px-3">Пароль</th>
+                                    
                                     <th class="py-3 px-3">Телефон / Устройство</th>
                                     <th class="py-3 px-3 text-right">Дата</th>
                                 </tr>
@@ -482,18 +482,18 @@
             checkSavedStudentProfile();
         });
 
-        function checkSavedStudentProfile() {
-            const saved = localStorage.getItem('registered_math_student');
-            if (saved) {
-                try {
-                    const studentObj = JSON.parse(saved);
-                    currentStudent = studentObj;
-                    document.getElementById('saved-student-name').textContent = studentObj.student_name;
-                    document.getElementById('saved-student-class').textContent = 'Класс: ' + studentObj.class_name + ' | Логин: @' + studentObj.student_login;
-                    document.getElementById('student-auth-box').classList.add('hidden');
-                    document.getElementById('saved-profile-box').classList.remove('hidden');
-                } catch(e) {}
-            }
+        async function checkSavedStudentProfile() {
+            localStorage.removeItem('registered_math_student');
+            try {
+                const res = await fetch('/api/student/me');
+                if (!res.ok) return;
+                const studentObj = await res.json();
+                currentStudent = studentObj;
+                document.getElementById('saved-student-name').textContent = studentObj.student_name;
+                document.getElementById('saved-student-class').textContent = 'Класс: ' + studentObj.class_name + ' | Логин: @' + studentObj.student_login;
+                document.getElementById('student-auth-box').classList.add('hidden');
+                document.getElementById('saved-profile-box').classList.remove('hidden');
+            } catch(e) {}
         }
 
         function toggleStudentAuthTab(mode) {
@@ -505,7 +505,11 @@
             document.getElementById('btn-subtab-register').className = !isLogin ? 'py-2.5 rounded-xl bg-white text-blue-700 shadow' : 'py-2.5 rounded-xl text-slate-500 hover:text-slate-800';
         }
 
-        function studentLogOut() {
+        async function studentLogOut() {
+            try {
+                const res = await fetch('/api/student/logout', {method:'POST'});
+                if (!res.ok) throw new Error('logout failed');
+            } catch(e) { alert('Не удалось выйти. Попробуйте снова.'); return; }
             localStorage.removeItem('registered_math_student');
             currentStudent = null;
             document.getElementById('saved-profile-box').classList.add('hidden');
@@ -605,7 +609,6 @@
                 }
 
                 currentStudent = data;
-                localStorage.setItem('registered_math_student', JSON.stringify(currentStudent));
                 startQuizQuestions();
             } catch(err) {
                 alert('Ошибка соединения с сервером');
@@ -642,7 +645,6 @@
                 }
 
                 currentStudent = data;
-                localStorage.setItem('registered_math_student', JSON.stringify(currentStudent));
                 startQuizQuestions();
             } catch(err) {
                 alert('Ошибка соединения с сервером');
@@ -657,6 +659,7 @@
         async function startQuizQuestions() {
             try {
                 const res = await fetch(`/api/quiz/questions?class_name=${encodeURIComponent(currentStudent.class_name)}&student_name=${encodeURIComponent(currentStudent.student_name)}`);
+                if (!res.ok) { alert('Войдите в аккаунт снова.'); return; }
                 const qs = await res.json();
 
                 document.getElementById('saved-profile-box').classList.add('hidden');
@@ -839,7 +842,6 @@
                         <td class="py-3 px-3 font-semibold text-blue-600">${s.class_name}</td>
                         <td class="py-3 px-3 font-semibold text-emerald-700">${s.phone_number}</td>
                         <td class="py-3 px-3 font-mono font-bold text-slate-700">@${s.student_login}</td>
-                        <td class="py-3 px-3 font-mono font-bold text-rose-600 bg-rose-50/50 px-2 py-0.5 rounded">${s.student_password}</td>
                         <td class="py-3 px-3 font-medium text-slate-600"><i class="fa-solid fa-mobile mr-1 text-slate-400"></i>${s.device_info}</td>
                         <td class="py-3 px-3 text-right text-slate-400 text-[11px]">${s.registered_at}</td>
                     `;
