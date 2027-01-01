@@ -7,10 +7,14 @@ from flask import Flask, render_template, request, jsonify, session, redirect, u
 from werkzeug.security import generate_password_hash, check_password_hash
 
 app = Flask(__name__)
-app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'engelyurt-school2-math-secret-key-2026')
+app.config["SECRET_KEY"] = os.environ.get("ENGELYURT_SECRET_KEY")
+if not app.config["SECRET_KEY"] or len(app.config["SECRET_KEY"]) < 32:
+    raise RuntimeError("Set ENGELYURT_SECRET_KEY to a random secret of at least 32 characters")
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                  SESSION_COOKIE_SECURE=os.environ.get("ENGELYURT_LOCAL_HTTP") != "1")
 
 # Если подключен постоянный диск на Render — пишем туда, иначе локально
-DATABASE = '/var/data/math_battle.db' if os.path.exists('/var/data') else 'math_battle.db'
+DATABASE = os.environ.get('ENGELYURT_DATABASE', '/var/data/math_battle.db' if os.path.exists('/var/data') else 'math_battle.db')
 
 def get_db():
     conn = sqlite3.connect(DATABASE)
@@ -104,17 +108,25 @@ def init_db():
         for c_name, count in default_classes:
             cursor.execute("INSERT OR IGNORE INTO classes (name, students_count) VALUES (?, ?)", (c_name, count))
 
-        # Создание или обновление пароля Суперадмина (superadmin / math2026)
-        cursor.execute("SELECT id FROM users WHERE role = 'superadmin'")
-        super_user = cursor.fetchone()
-        hashed_pass = generate_password_hash("math2026")
-        if not super_user:
-            cursor.execute('''
-                INSERT INTO users (username, password_hash, full_name, role)
-                VALUES (?, ?, ?, ?)
-            ''', ("superadmin", hashed_pass, "Главный Администратор", "superadmin"))
-        else:
-            cursor.execute("UPDATE users SET password_hash = ? WHERE username = 'superadmin'", (hashed_pass,))
+        # Migrate legacy credentials once; require explicit administrator password rotation.
+        cursor.execute("CREATE TABLE IF NOT EXISTS security_migrations (name TEXT PRIMARY KEY)")
+        cursor.execute("SELECT 1 FROM security_migrations WHERE name = 'credentials_v1'")
+        if not cursor.fetchone():
+            admin_password = os.environ.get("ENGELYURT_ADMIN_PASSWORD", "")
+            if len(admin_password) < 16:
+                raise RuntimeError("Set a new ENGELYURT_ADMIN_PASSWORD (at least 16 characters) before initializing or upgrading")
+            hashed_pass = generate_password_hash(admin_password)
+            cursor.execute("SELECT id FROM users WHERE username = 'superadmin'")
+            if cursor.fetchone():
+                cursor.execute("UPDATE users SET password_hash = ? WHERE username = 'superadmin'", (hashed_pass,))
+            else:
+                cursor.execute("INSERT INTO users (username, password_hash, full_name, role) VALUES (?, ?, ?, ?)",
+                               ("superadmin", hashed_pass, "Главный Администратор", "superadmin"))
+            cursor.execute("SELECT id, student_password FROM registered_students")
+            for student in cursor.fetchall():
+                cursor.execute("UPDATE registered_students SET student_password = ? WHERE id = ?",
+                               (generate_password_hash(student["student_password"]), student["id"]))
+            cursor.execute("INSERT INTO security_migrations (name) VALUES ('credentials_v1')")
 
         # Начальные вопросы
         cursor.execute("SELECT COUNT(*) FROM questions")
@@ -219,9 +231,10 @@ def student_login():
         if not user:
             return jsonify({"error": "Ученик с таким логином не найден. Зарегистрируйтесь!"}), 404
 
-        if user['student_password'].strip() != s_password:
+        if not check_password_hash(user['student_password'], s_password):
             return jsonify({"error": "Неверный пароль!"}), 403
 
+        session["student_id"] = user["id"]
         return jsonify({
             "success": True,
             "student_name": user['student_name'],
@@ -277,7 +290,8 @@ def student_register():
         cursor.execute('''
             INSERT INTO registered_students (student_name, class_name, phone_number, student_login, student_password, device_info, device_token, registered_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (s_name, c_name, phone, s_login, s_password, device_info, device_token, now_str))
+        ''', (s_name, c_name, phone, s_login, generate_password_hash(s_password), device_info, device_token, now_str))
+        session["student_id"] = cursor.lastrowid
         conn.commit()
 
         return jsonify({
@@ -288,10 +302,30 @@ def student_register():
             "student_login": s_login
         })
 
+def current_student():
+    student_id = session.get("student_id")
+    if not student_id:
+        return None
+    with get_db() as conn:
+        return conn.execute("SELECT id, student_name, class_name, student_login FROM registered_students WHERE id = ?", (student_id,)).fetchone()
+
+@app.route('/api/student/me')
+def student_me():
+    student = current_student()
+    return jsonify(dict(student)) if student else (jsonify({"error": "Войдите в аккаунт"}), 401)
+
+@app.route('/api/student/logout', methods=['POST'])
+def student_logout():
+    session.pop("student_id", None)
+    return jsonify({"success": True})
+
 @app.route('/api/quiz/questions')
 def get_quiz_questions():
-    student_name = " ".join(request.args.get('student_name', '').strip().split())
-    class_name = request.args.get('class_name', '').strip()
+    student = current_student()
+    if not student:
+        return jsonify({"error": "Войдите в аккаунт"}), 401
+    student_name = student["student_name"]
+    class_name = student["class_name"]
     
     if not student_name or not class_name:
         return jsonify({"error": "Укажите имя и класс"}), 400
@@ -314,11 +348,16 @@ def get_quiz_questions():
 @app.route('/api/quiz/submit', methods=['POST'])
 def submit_answer():
     data = request.json or {}
-    student_name = " ".join(data.get('student_name', '').strip().split())
-    class_name = data.get('class_name', '').strip()
+    student = current_student()
+    if not student:
+        return jsonify({"error": "Войдите в аккаунт"}), 401
+    student_name = student["student_name"]
+    class_name = student["class_name"]
     question_id = data.get('question_id')
     selected_idx = data.get('selected_idx')
     time_taken = data.get('time_taken', 0)
+    if type(selected_idx) is not int or selected_idx not in range(-1, 4) or type(question_id) is not int or type(time_taken) is not int or time_taken < 0:
+        return jsonify({'error': 'Некорректный ответ'}), 400
 
     with get_db() as conn:
         cursor = conn.cursor()
@@ -327,7 +366,7 @@ def submit_answer():
         if cursor.fetchone():
             return jsonify({"error": "Вы уже отвечали на этот вопрос"}), 400
 
-        cursor.execute("SELECT correct_idx, points FROM questions WHERE id = ?", (question_id,))
+        cursor.execute("SELECT correct_idx, points FROM questions WHERE id = ? AND is_active = 1", (question_id,))
         q = cursor.fetchone()
         if not q:
             return jsonify({"error": "Вопрос не найден"}), 404
@@ -442,7 +481,7 @@ def admin_registered_students():
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute('''
-            SELECT id, student_name, class_name, phone_number, student_login, student_password, device_info, registered_at 
+            SELECT id, student_name, class_name, phone_number, student_login, device_info, registered_at 
             FROM registered_students 
             ORDER BY id DESC
         ''')

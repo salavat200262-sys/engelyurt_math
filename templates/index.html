@@ -320,7 +320,7 @@
                                     <th class="py-3 px-3">Класс</th>
                                     <th class="py-3 px-3">Номер телефона</th>
                                     <th class="py-3 px-3">Логин</th>
-                                    <th class="py-3 px-3">Пароль</th>
+                                    
                                     <th class="py-3 px-3">Телефон / Устройство</th>
                                     <th class="py-3 px-3 text-right">Дата</th>
                                 </tr>
@@ -372,7 +372,7 @@
                         <form onsubmit="handleAddTeacher(event)" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <input id="new-t-name" type="text" required placeholder="ФИО Учителя" class="px-3 py-2 rounded border text-sm">
                             <input id="new-t-user" type="text" required placeholder="Логин" class="px-3 py-2 rounded border text-sm">
-                            <input id="new-t-pass" type="text" required placeholder="Пароль" class="px-3 py-2 rounded border text-sm">
+                            <input id="new-t-pass" type="password" required placeholder="Пароль" class="px-3 py-2 rounded border text-sm">
                             <div class="sm:col-span-3">
                                 <button type="submit" class="px-5 py-2 bg-emerald-600 text-white font-bold rounded text-sm shadow">Создать учетную запись</button>
                             </div>
@@ -444,6 +444,11 @@
     </footer>
 
     <script>
+        function escapeHtml(value) {
+            return String(value ?? '').replace(/[&<>"']/g, ch => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[ch]);
+        }
         let currentTab = 'arena';
         let currentStudent = null;
         let currentQuizQuestions = [];
@@ -482,18 +487,18 @@
             checkSavedStudentProfile();
         });
 
-        function checkSavedStudentProfile() {
-            const saved = localStorage.getItem('registered_math_student');
-            if (saved) {
-                try {
-                    const studentObj = JSON.parse(saved);
-                    currentStudent = studentObj;
-                    document.getElementById('saved-student-name').textContent = studentObj.student_name;
-                    document.getElementById('saved-student-class').textContent = 'Класс: ' + studentObj.class_name + ' | Логин: @' + studentObj.student_login;
-                    document.getElementById('student-auth-box').classList.add('hidden');
-                    document.getElementById('saved-profile-box').classList.remove('hidden');
-                } catch(e) {}
-            }
+        async function checkSavedStudentProfile() {
+            localStorage.removeItem('registered_math_student');
+            try {
+                const res = await fetch('/api/student/me');
+                if (!res.ok) return;
+                const studentObj = await res.json();
+                currentStudent = studentObj;
+                document.getElementById('saved-student-name').textContent = studentObj.student_name;
+                document.getElementById('saved-student-class').textContent = 'Класс: ' + studentObj.class_name + ' | Логин: @' + studentObj.student_login;
+                document.getElementById('student-auth-box').classList.add('hidden');
+                document.getElementById('saved-profile-box').classList.remove('hidden');
+            } catch(e) {}
         }
 
         function toggleStudentAuthTab(mode) {
@@ -505,7 +510,11 @@
             document.getElementById('btn-subtab-register').className = !isLogin ? 'py-2.5 rounded-xl bg-white text-blue-700 shadow' : 'py-2.5 rounded-xl text-slate-500 hover:text-slate-800';
         }
 
-        function studentLogOut() {
+        async function studentLogOut() {
+            try {
+                const res = await fetch('/api/student/logout', {method:'POST'});
+                if (!res.ok) throw new Error('logout failed');
+            } catch(e) { alert('Не удалось выйти. Попробуйте снова.'); return; }
             localStorage.removeItem('registered_math_student');
             currentStudent = null;
             document.getElementById('saved-profile-box').classList.add('hidden');
@@ -572,7 +581,7 @@
                     tr.className = idx < 3 ? 'bg-amber-50/50 font-bold' : 'hover:bg-slate-50';
                     tr.innerHTML = `
                         <td class="py-3 px-4">${rankBadge}</td>
-                        <td class="py-3 px-4 font-bold text-slate-800">${row.class_name}</td>
+                        <td class="py-3 px-4 font-bold text-slate-800">${escapeHtml(row.class_name)}</td>
                         <td class="py-3 px-4 text-center text-slate-600">${row.participants} / ${row.students_count}</td>
                         <td class="py-3 px-4 text-center text-blue-600">${row.total_points}</td>
                         <td class="py-3 px-4 text-right text-emerald-600 text-base">${row.avg_score}</td>
@@ -605,7 +614,6 @@
                 }
 
                 currentStudent = data;
-                localStorage.setItem('registered_math_student', JSON.stringify(currentStudent));
                 startQuizQuestions();
             } catch(err) {
                 alert('Ошибка соединения с сервером');
@@ -642,7 +650,6 @@
                 }
 
                 currentStudent = data;
-                localStorage.setItem('registered_math_student', JSON.stringify(currentStudent));
                 startQuizQuestions();
             } catch(err) {
                 alert('Ошибка соединения с сервером');
@@ -656,7 +663,8 @@
 
         async function startQuizQuestions() {
             try {
-                const res = await fetch(`/api/quiz/questions?class_name=${encodeURIComponent(currentStudent.class_name)}&student_name=${encodeURIComponent(currentStudent.student_name)}`);
+                const res = await fetch('/api/quiz/questions');
+                if (!res.ok) { alert('Войдите в аккаунт снова.'); return; }
                 const qs = await res.json();
 
                 document.getElementById('saved-profile-box').classList.add('hidden');
@@ -699,7 +707,7 @@
             opts.forEach((optText, idx) => {
                 const btn = document.createElement('button');
                 btn.className = 'w-full text-left p-4 rounded-xl border-2 border-slate-200 hover:border-blue-500 hover:bg-blue-50 font-medium text-slate-800 transition active:scale-98';
-                btn.innerHTML = `<span class="font-bold text-blue-600 mr-2">${['А', 'Б', 'В', 'Г'][idx]})</span> ${optText}`;
+                btn.innerHTML = `<span class="font-bold text-blue-600 mr-2">${['А', 'Б', 'В', 'Г'][idx]})</span> ${escapeHtml(optText)}`;
                 btn.onclick = () => submitAnswer(idx);
                 optsBox.appendChild(btn);
             });
@@ -727,14 +735,13 @@
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({
-                        student_name: currentStudent.student_name,
-                        class_name: currentStudent.class_name,
                         question_id: q.id,
                         selected_idx: selectedIdx,
                         time_taken: (q.time_limit || 30) - timeLeft
                     })
                 });
                 const ans = await res.json();
+                if (!res.ok) { alert(ans.error || 'Не удалось сохранить ответ'); return; }
                 const feedback = document.getElementById('quiz-feedback');
                 feedback.classList.remove('hidden');
 
@@ -835,13 +842,12 @@
                     const tr = document.createElement('tr');
                     tr.className = 'hover:bg-slate-50';
                     tr.innerHTML = `
-                        <td class="py-3 px-3 font-bold text-slate-800">${s.student_name}</td>
-                        <td class="py-3 px-3 font-semibold text-blue-600">${s.class_name}</td>
-                        <td class="py-3 px-3 font-semibold text-emerald-700">${s.phone_number}</td>
-                        <td class="py-3 px-3 font-mono font-bold text-slate-700">@${s.student_login}</td>
-                        <td class="py-3 px-3 font-mono font-bold text-rose-600 bg-rose-50/50 px-2 py-0.5 rounded">${s.student_password}</td>
-                        <td class="py-3 px-3 font-medium text-slate-600"><i class="fa-solid fa-mobile mr-1 text-slate-400"></i>${s.device_info}</td>
-                        <td class="py-3 px-3 text-right text-slate-400 text-[11px]">${s.registered_at}</td>
+                        <td class="py-3 px-3 font-bold text-slate-800">${escapeHtml(s.student_name)}</td>
+                        <td class="py-3 px-3 font-semibold text-blue-600">${escapeHtml(s.class_name)}</td>
+                        <td class="py-3 px-3 font-semibold text-emerald-700">${escapeHtml(s.phone_number)}</td>
+                        <td class="py-3 px-3 font-mono font-bold text-slate-700">@${escapeHtml(s.student_login)}</td>
+                        <td class="py-3 px-3 font-medium text-slate-600"><i class="fa-solid fa-mobile mr-1 text-slate-400"></i>${escapeHtml(s.device_info)}</td>
+                        <td class="py-3 px-3 text-right text-slate-400 text-[11px]">${escapeHtml(s.registered_at)}</td>
                     `;
                     tbody.appendChild(tr);
                 });
@@ -859,18 +865,20 @@
                     div.className = 'p-3.5 rounded-xl border border-slate-200 bg-slate-50 flex justify-between items-center text-xs';
                     div.innerHTML = `
                         <div>
-                            <span class="font-extrabold text-slate-800 text-sm">${c.name}</span>
+                            <span class="font-extrabold text-slate-800 text-sm">${escapeHtml(c.name)}</span>
                             <span class="text-slate-500 block">${c.students_count} учеников</span>
                         </div>
                         <div class="flex items-center space-x-1">
-                            <button onclick="startEditClass(${c.id}, '${c.name}', ${c.students_count})" class="p-1.5 text-blue-600 hover:bg-blue-100 rounded font-bold" title="Изменить">
+                            <button data-action="edit-class" class="p-1.5 text-blue-600 hover:bg-blue-100 rounded font-bold" title="Изменить">
                                 <i class="fa-solid fa-pen-to-square"></i>
                             </button>
-                            <button onclick="deleteClass(${c.id}, '${c.name}')" class="p-1.5 text-rose-600 hover:bg-rose-100 rounded font-bold" title="Удалить">
+                            <button data-action="delete-class" class="p-1.5 text-rose-600 hover:bg-rose-100 rounded font-bold" title="Удалить">
                                 <i class="fa-solid fa-trash-can"></i>
                             </button>
                         </div>
                     `;
+                    div.querySelector('[data-action="edit-class"]').addEventListener('click', () => startEditClass(c.id, c.name, c.students_count));
+                    div.querySelector('[data-action="delete-class"]').addEventListener('click', () => deleteClass(c.id, c.name));
                     box.appendChild(div);
                 });
             } catch(e) {}
@@ -880,7 +888,7 @@
             currentEditingClassId = id;
             document.getElementById('form-class-name').value = name;
             document.getElementById('form-class-count').value = count;
-            document.getElementById('class-form-title').innerHTML = '<i class="fa-solid fa-pen-to-square text-amber-500 mr-2"></i>Редактировать ' + name;
+            document.getElementById('class-form-title').innerHTML = '<i class="fa-solid fa-pen-to-square text-amber-500 mr-2"></i>Редактировать ' + escapeHtml(name);
             document.getElementById('form-class-btn').textContent = 'Сохранить';
             document.getElementById('form-class-btn').className = 'w-full py-2.5 bg-amber-600 text-white font-bold rounded-lg text-sm';
             document.getElementById('cancel-edit-btn').classList.remove('hidden');
@@ -942,8 +950,8 @@
                 div.className = 'p-3 rounded-xl border flex justify-between items-center text-xs';
                 div.innerHTML = `
                     <div>
-                        <p class="font-bold text-slate-800 text-sm">${q.question_text}</p>
-                        <span class="text-slate-400">${q.author_name} • ${q.points} баллов</span>
+                        <p class="font-bold text-slate-800 text-sm">${escapeHtml(q.question_text)}</p>
+                        <span class="text-slate-400">${escapeHtml(q.author_name)} • ${q.points} баллов</span>
                     </div>
                     <button onclick="deleteQuestion(${q.id})" class="text-rose-600 font-bold">Удалить</button>
                 `;
@@ -989,10 +997,10 @@
             list.forEach(s => {
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
-                    <td class="py-2 px-3 text-slate-400">${s.submitted_at.slice(11)}</td>
-                    <td class="py-2 px-3 font-bold">${s.student_name}</td>
-                    <td class="py-2 px-3 text-blue-600">${s.class_name}</td>
-                    <td class="py-2 px-3 truncate max-w-xs">${s.question_text}</td>
+                    <td class="py-2 px-3 text-slate-400">${escapeHtml(s.submitted_at.slice(11))}</td>
+                    <td class="py-2 px-3 font-bold">${escapeHtml(s.student_name)}</td>
+                    <td class="py-2 px-3 text-blue-600">${escapeHtml(s.class_name)}</td>
+                    <td class="py-2 px-3 truncate max-w-xs">${escapeHtml(s.question_text)}</td>
                     <td class="py-2 px-3 text-center">${s.is_correct ? '<span class="text-emerald-600 font-bold">✓</span>' : '<span class="text-rose-500 font-bold">✕</span>'}</td>
                     <td class="py-2 px-3 text-right font-bold">${s.points_earned}</td>
                 `;
@@ -1009,7 +1017,7 @@
                 const div = document.createElement('div');
                 div.className = 'flex justify-between items-center p-2 rounded bg-slate-50 border text-xs';
                 div.innerHTML = `
-                    <div><span class="font-bold">${u.full_name}</span> (@${u.username})</div>
+                    <div><span class="font-bold">${escapeHtml(u.full_name)}</span> (@${escapeHtml(u.username)})</div>
                     ${u.role !== 'superadmin' ? `<button onclick="deleteTeacher(${u.id})" class="text-rose-600 font-bold">Удалить</button>` : '<span class="text-slate-400">Владелец</span>'}
                 `;
                 box.appendChild(div);
